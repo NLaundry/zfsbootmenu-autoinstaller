@@ -1,14 +1,12 @@
 #!/bin/bash
 
 # Automatically set other variables
-BOOT_DISK="/dev/nvme0n1"
 BOOT_PART="1"
-POOL_DISK="/dev/nvme0n1"
 POOL_PART="2"
 POOL_NAME="zroot"
-KERNEL_VERSION=$(uname -r)  # Automatically get current kernel version
 MOUNT_POINT="/mnt"
 ID=$(source /etc/os-release && echo "$ID")  # Get OS ID from /etc/os-release
+VERSION_CODENAME=$(grep VERSION_CODENAME /etc/os-release | cut -d'=' -f2) # get codename
 
 get_username_and_password(){
   # Prompt user for variables
@@ -54,29 +52,31 @@ select_disk() {
 # Functions
 generate_hostid() {
   echo "Generating host ID..."
-  zgenhostid -f 0x00bab10c
+  zgenhostid -f
 }
 
 configure_apt_sources() {
   echo "Configuring APT sources..."
   cat > /etc/apt/sources.list <<EOF
-deb http://deb.debian.org/debian bookworm main contrib non-free-firmware
-deb-src http://deb.debian.org/debian bookworm main contrib non-free-firmware
+deb http://deb.debian.org/debian $VERSION_CODENAME main contrib non-free-firmware
+deb-src http://deb.debian.org/debian $VERSION_CODENAME main contrib non-free-firmware
 
-deb http://deb.debian.org/debian-security bookworm-security main contrib non-free-firmware
-deb-src http://deb.debian.org/debian-security/ bookworm-security main contrib non-free-firmware
+deb http://deb.debian.org/debian-security $VERSION_CODENAME-security main contrib non-free-firmware
+deb-src http://deb.debian.org/debian-security/ $VERSION_CODENAME-security main contrib non-free-firmware
 
-deb http://deb.debian.org/debian bookworm-updates main contrib non-free-firmware
-deb-src http://deb.debian.org/debian bookworm-updates main contrib non-free-firmware
+deb http://deb.debian.org/debian $VERSION_CODENAME-updates main contrib non-free-firmware
+deb-src http://deb.debian.org/debian $VERSION_CODENAME-updates main contrib non-free-firmware
 
-deb http://deb.debian.org/debian bookworm-backports main contrib non-free-firmware
-deb-src http://deb.debian.org/debian bookworm-backports main contrib non-free-firmware
+deb http://deb.debian.org/debian $VERSION_CODENAME-backports main contrib non-free-firmware
+deb-src http://deb.debian.org/debian $VERSION_CODENAME-backports main contrib non-free-firmware
 EOF
 }
 
 install_host_packages() {
   echo "Installing necessary packages"
+  export DEBIAN_FRONTEND=noninteractive
   apt update
+  apt install -y linux-headers-generic
   apt install -y dosfstools efibootmgr curl debootstrap gdisk dkms zfsutils-linux # Install efibootmgr 
   # Setup efivards kernel module
   echo "Setup efivars kernel module"
@@ -92,7 +92,7 @@ partition_disk() {
 
 create_zpool() {
   echo "Creating ZFS pool and datasets..."
-  zpool create -f -o ashift=12 -O compression=lz4 -O acltype=posixacl -O xattr=sa -O relatime=on -o autotrim=on -o compatibility=openzfs-2.1-linux -m none $POOL_NAME ${POOL_DISK}p${POOL_PART}
+  zpool create -f -o ashift=12 -o acltype=posixacl -o xattr=sa -m none $POOL_NAME ${POOL_DISK}${POOL_PART}
   zfs create -o mountpoint=none $POOL_NAME/ROOT
   zfs create -o mountpoint=/ -o canmount=noauto $POOL_NAME/ROOT/$ID
   zfs create -o mountpoint=/home $POOL_NAME/home
@@ -109,7 +109,7 @@ export_import_zpool() {
 
 setup_base_system() {
   echo "Installing base system with debootstrap..."
-  debootstrap bookworm $MOUNT_POINT
+  debootstrap $VERSION_CODENAME $MOUNT_POINT
   cp /etc/hostid $MOUNT_POINT/etc/hostid
   cp /etc/resolv.conf $MOUNT_POINT/etc/resolv.conf
 }
@@ -131,23 +131,23 @@ enter_chroot() {
 	
 	# Configure apt sources
 		cat > /etc/apt/sources.list <<-EOF_APT
-		deb http://deb.debian.org/debian bookworm main contrib non-free-firmware
-		deb-src http://deb.debian.org/debian bookworm main contrib non-free-firmware
+		deb http://deb.debian.org/debian $VERSION_CODENAME main contrib non-free-firmware
+		deb-src http://deb.debian.org/debian $VERSION_CODENAME main contrib non-free-firmware
 		
-		deb http://deb.debian.org/debian-security bookworm-security main contrib non-free-firmware
-		deb-src http://deb.debian.org/debian-security/ bookworm-security main contrib non-free-firmware
+		deb http://deb.debian.org/debian-security $VERSION_CODENAME-security main contrib non-free-firmware
+		deb-src http://deb.debian.org/debian-security/ $VERSION_CODENAME-security main contrib non-free-firmware
 		
-		deb http://deb.debian.org/debian bookworm-updates main contrib non-free-firmware
-		deb-src http://deb.debian.org/debian bookworm-updates main contrib non-free-firmware
+		deb http://deb.debian.org/debian $VERSION_CODENAME-updates main contrib non-free-firmware
+		deb-src http://deb.debian.org/debian $VERSION_CODENAME-updates main contrib non-free-firmware
 		
-		deb http://deb.debian.org/debian bookworm-backports main contrib non-free-firmware
-		deb-src http://deb.debian.org/debian bookworm-backports main contrib non-free-firmware
+		deb http://deb.debian.org/debian $VERSION_CODENAME-backports main contrib non-free-firmware
+		deb-src http://deb.debian.org/debian $VERSION_CODENAME-backports main contrib non-free-firmware
 		EOF_APT
 	
 	# Update and install necessary packages
 	export DEBIAN_FRONTEND=noninteractive
 	apt update
-	apt install -y locales linux-headers-$KERNEL_VERSION linux-image-amd64 dkms
+	apt install -y locales linux-headers-generic linux-image-amd64 dkms
 	
 	apt install -y zfsutils-linux
 	
@@ -157,7 +157,7 @@ enter_chroot() {
 	
 	# Install system utilities
 	echo "Installing system utilities..."
-	apt install -y systemd-timesyncd net-tools iproute2 isc-dhcp-client iputils-ping traceroute curl wget dnsutils ethtool ifupdown tcpdump nmap nano vim htop openssh-server git tmux
+	apt install -y network-manager systemd-timesyncd net-tools iproute2 isc-dhcp-client iputils-ping traceroute curl wget dnsutils ethtool ifupdown tcpdump nmap nano vim htop openssh-server git tmux
 	
 	# Perform system upgrade
 	echo "Running dist-upgrade to upgrade all packages to the latest version..."
@@ -195,12 +195,12 @@ enter_chroot() {
 	
 	# Set up EFI filesystem
 	echo "Setting up EFI filesystem..."
-	mkfs.vfat -F32 ${BOOT_DISK}p${BOOT_PART}
+	mkfs.vfat -F32 ${BOOT_DISK}${BOOT_PART}
 	
 	# Configure fstab entry for EFI
 	echo "Configuring fstab for EFI partition..."
 		cat <<-EOF_FSTAB >> /etc/fstab
-		$(blkid | grep "${BOOT_DISK}p${BOOT_PART}" | cut -d ' ' -f 2) /boot/efi vfat defaults 0 0
+		$(blkid | grep "${BOOT_DISK}${BOOT_PART}" | cut -d ' ' -f 2) /boot/efi vfat defaults 0 0
 		EOF_FSTAB
 	
 	# Mount EFI partition
@@ -256,9 +256,9 @@ final_cleanup() {
 echo "Starting ZFS Boot Menu installation..."
 select_disk
 get_username_and_password
-generate_hostid
 configure_apt_sources
 install_host_packages
+generate_hostid
 partition_disk
 create_zpool
 export_import_zpool
